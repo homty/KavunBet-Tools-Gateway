@@ -1,0 +1,14 @@
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+/secrets/
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Nginx runtime files
+*.log
+/nginx.pid
+/logs/
