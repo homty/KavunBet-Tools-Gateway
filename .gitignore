@@ -12,3 +12,6 @@
 *.log
 /nginx.pid
 /logs/
+
+# Local learning notes
+/README.md
