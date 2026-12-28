@@ -1,0 +1,80 @@
+name: Gateway Service CI
+
+on:
+    push:
+        branches:
+            - develop
+            - main
+    pull_request:
+        branches:
+            - develop
+            - main
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.ref == 'refs/heads/develop' || github.base_ref == 'develop' }}
+
+jobs:
+    lightweight:
+        name: Lightweight CI
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v7
+
+            - name: Validate Nginx configuration
+              run: |
+                docker run --rm --network none \
+                  -v "$PWD/nginx.conf:/etc/nginx/templates/nginx.conf.template:ro" \
+                  -e NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx \
+                  -e 'NGINX_ENVSUBST_FILTER=^(AUTH_UPSTREAM|DNS_RESOLVER|GATEWAY_SERVER_NAMES|PUBLIC_SCHEME|TRUSTED_PROXY)$' \
+                  -e AUTH_UPSTREAM=auth-service:3001 \
+                  -e DNS_RESOLVER=127.0.0.11 \
+                  -e GATEWAY_SERVER_NAMES="localhost 127.0.0.1 gateway-kavunbet-tools" \
+                  -e PUBLIC_SCHEME=http \
+                  -e TRUSTED_PROXY=unix: \
+                  nginx:stable-alpine nginx -t
+
+
+    docker-build:
+        name: Docker Build and Health Check
+        runs-on: ubuntu-latest
+        needs: lightweight
+        if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v7
+
+            - name: Build Gateway image
+              run: docker build -t "kavunbet-tools-gateway:$GITHUB_SHA" .
+
+            - name: Start Gateway
+              run: |
+                docker run -d \
+                  --name gateway-ci \
+                  -p 127.0.0.1::3000 \
+                  -e AUTH_UPSTREAM=auth-service:3001 \
+                  "kavunbet-tools-gateway:$GITHUB_SHA"
+
+            - name: Verify Gateway health
+              run: |
+                address=$(docker port gateway-ci 3000/tcp)
+                for attempt in {1..10}; do
+                  if curl -fs --max-time 2 "http://$address/health" | grep -qx ok; then
+                    echo "Gateway is healthy"
+                    exit 0
+                  fi
+                  echo "Waiting for Gateway (attempt $attempt/10)"
+                  sleep 1
+                done
+                docker logs gateway-ci
+                exit 1
+
+            - name: Cleanup Gateway
+              if: always()
+              run: docker rm -f gateway-ci
