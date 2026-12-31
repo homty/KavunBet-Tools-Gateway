@@ -78,3 +78,21 @@ jobs:
             - name: Cleanup Gateway
               if: always()
               run: docker rm -f gateway-ci
+
+    trigger-infrastructure:
+        name: Trigger Infrastructure CI
+        needs: docker-build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions: {}
+        environment: INFRA_CI_TRIGGER_TOKEN
+
+        steps:
+            - name: Dispatch Infrastructure CI on main
+              env:
+                  GH_TOKEN: ${{ secrets.INFRA_CI_TRIGGER_TOKEN }}
+              run: |
+                  gh api --method POST \
+                    repos/homty/KavunBet-Tools-Infrastructure/actions/workflows/ci.yaml/dispatches \
+                    -f ref=main
